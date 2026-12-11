@@ -5,7 +5,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from pipecat.frames.frames import TTSSpeakFrame
+from pipecat.audio.dtmf.types import KeypadEntry
+from pipecat.frames.frames import OutputDTMFUrgentFrame, TTSSpeakFrame
 
 from api.enums import AnswerAction
 from api.schemas.answer_supervisor import AnswerMessage
@@ -68,8 +69,23 @@ async def _speak(engine: "PipecatEngine", message: AnswerMessage) -> bool:
         engine._queued_speech_mute_state = "idle"
 
 
+async def _press_digit(engine: "PipecatEngine", digit: str) -> bool:
+    """Send one keypad tone down the call. Digits only; nothing else is ever sent."""
+    if engine._transport_output is None:
+        return False
+    try:
+        await engine._transport_output.queue_frame(
+            OutputDTMFUrgentFrame(button=KeypadEntry(digit))
+        )
+    except Exception as error:
+        logger.warning("Keypad press failed ({})", type(error).__name__)
+        return False
+    return True
+
+
 async def _handle_answer(engine: "PipecatEngine", supervisor, update_idle_timeout):
     rearms = 0
+    presses = 0
     # Also guarded in UserIdleHandler, covering an already-dispatched idle event.
     await update_idle_timeout(0)
     while not engine.is_call_disposed():
@@ -109,7 +125,20 @@ async def _handle_answer(engine: "PipecatEngine", supervisor, update_idle_timeou
             supervisor.release()
             await update_idle_timeout(None)
             return
-        if verdict.action == AnswerAction.SCREEN_THEN_REARM:
+        if verdict.action == AnswerAction.PRESS_DIGIT:
+            if verdict.digit is not None and presses < supervisor.config.ivr_max_presses:
+                presses += 1
+                # Only the digit is recorded, never the menu text.
+                engine._gathered_context.setdefault("ivr_navigation", []).append(
+                    {"press": presses, "digit": verdict.digit}
+                )
+                if await _press_digit(engine, verdict.digit):
+                    # Wait for the next prompt or a person. A person's reply
+                    # releases the call; another menu presses again.
+                    supervisor.begin_screening_wait()
+                    continue
+            reason = "ivr_detected"
+        elif verdict.action == AnswerAction.SCREEN_THEN_REARM:
             if rearms >= supervisor.config.max_screening_rearms:
                 reason = "screening_limit"
             elif not supervisor.config.screening_message.configured:

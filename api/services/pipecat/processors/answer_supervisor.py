@@ -21,6 +21,7 @@ from pipecat.processors.frame_processor import FrameProcessor
 
 from api.enums import AnswerAction
 from api.schemas.answer_supervisor import AnswerSupervisorConfig
+from api.services.pipecat.ivr_digit import choose_ivr_digit
 from api.services.pipecat.answer_classification import (
     MachineSubtype,
     classify_machine_utterance,
@@ -32,6 +33,8 @@ class AnswerVerdict:
     action: AnswerAction
     reason: str
     subtype: MachineSubtype | None = None
+    # The key to press when action is PRESS_DIGIT. Digits only; never the menu text.
+    digit: str | None = None
 
 
 class AnswerContextGate(FrameProcessor):
@@ -287,11 +290,15 @@ class AnswerSupervisor(FrameProcessor):
             self._discard_held_turns()
             self._screening_idle.set()
             return
-        self._publish(
-            AnswerVerdict(actions[subtype], subtype.value.lower(), subtype),
-            strategy=strategy,
-            **signals,
-        )
+        verdict = AnswerVerdict(actions[subtype], subtype.value.lower(), subtype)
+        if subtype == MachineSubtype.IVR and self.config.ivr_action == "navigate":
+            # Press the key that reaches a person; a menu that offers none still hangs up.
+            digit = choose_ivr_digit(text)
+            if digit is not None:
+                verdict = AnswerVerdict(
+                    AnswerAction.PRESS_DIGIT, "ivr", subtype, digit=digit
+                )
+        self._publish(verdict, strategy=strategy, **signals)
 
     def _publish(self, verdict: AnswerVerdict, *, strategy: str, **signals):
         if self._closed or self._released or self._committed:

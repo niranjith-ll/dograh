@@ -292,3 +292,44 @@ async def test_disconnect_during_playback_cancels_action_promptly():
     await asyncio.wait_for(running, 1)
     engine.end_call_with_reason.assert_not_awaited()
     assert engine._queued_speech_mute_state == "idle"
+
+
+async def run_menu(verdicts, **settings):
+    engine, supervisor, idle = make_call(verdicts, **settings)
+    engine._transport_output = SimpleNamespace(queue_frame=AsyncMock())
+    await asyncio.wait_for(handle_answer(engine, supervisor, update_idle_timeout=idle), 1)
+    return engine, supervisor
+
+
+def press(digit):
+    return AnswerVerdict(AnswerAction.PRESS_DIGIT, "ivr", MachineSubtype.IVR, digit=digit)
+
+
+@pytest.mark.asyncio
+async def test_menu_presses_the_digit_then_listens_and_opens_for_the_person():
+    engine, supervisor = await run_menu(
+        [press("3"), AnswerVerdict(AnswerAction.RELEASE, "human_turn", MachineSubtype.CONVERSATION)],
+        ivr_action="navigate",
+    )
+    frame = engine._transport_output.queue_frame.await_args.args[0]
+    assert frame.button.value == "3"
+    supervisor.begin_screening_wait.assert_called_once()
+    supervisor.release.assert_called_once()
+    engine.queue_node_opening.assert_awaited_once()
+    engine.end_call_with_reason.assert_not_awaited()
+    assert engine._gathered_context["ivr_navigation"] == [{"press": 1, "digit": "3"}]
+
+
+@pytest.mark.asyncio
+async def test_presses_are_capped_per_call_then_hangs_up_as_a_menu():
+    engine, _ = await run_menu([press("3")] * 3, ivr_action="navigate", ivr_max_presses=2)
+    assert engine._transport_output.queue_frame.await_count == 2
+    assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_press_hangs_up_as_a_menu():
+    engine, supervisor, idle = make_call([press("3")], ivr_action="navigate")
+    engine._transport_output = SimpleNamespace(queue_frame=AsyncMock(side_effect=RuntimeError("closed")))
+    await asyncio.wait_for(handle_answer(engine, supervisor, update_idle_timeout=idle), 1)
+    assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"

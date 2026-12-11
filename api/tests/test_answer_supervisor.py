@@ -843,3 +843,21 @@ async def test_short_unrecognised_turn_is_still_called_human_without_the_classif
         assert result.action == "release"
         assert result.reason == "human_turn"
         classifier.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ivr_action", "text", "action", "digit"),
+    [
+        ("hangup", "For the front desk, press 0.", "drop", None),
+        ("navigate", "For the front desk, press 0.", "press_digit", "0"),
+        ("navigate", "Press 1 for sales, press 2 for billing.", "drop", None),
+    ],
+)
+async def test_menu_action_follows_the_ivr_setting_and_the_menu(ivr_action, text, action, digit):
+    async with call(ivr_action=ivr_action) as c:
+        await c.say(text, duration=0.07)
+        result = await verdict(c)
+        assert result.subtype == MachineSubtype.IVR
+        assert result.action == action
+        assert result.digit == digit
