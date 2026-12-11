@@ -26,6 +26,8 @@ class AnswerAction(str, Enum):
     LEAVE_MESSAGE = "leave_message"
     # Disconnect without playing a message.
     DROP = "drop"
+    # A phone menu answered: press the digit that reaches a person, then listen again.
+    PRESS_DIGIT = "press_digit"
     # Play the screening introduction, then listen again for the subscriber.
     SCREEN_THEN_REARM = "screen_then_rearm"
     # Stop a provisional greeting and wait silently for a screened subscriber.

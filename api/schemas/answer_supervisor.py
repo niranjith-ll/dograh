@@ -97,6 +97,20 @@ class AnswerSupervisorConfig(BaseModel):
             "zero or exhausted limit hangs up on a screener."
         ),
     )
+    ivr_action: Literal["hangup", "navigate"] = Field(
+        default="hangup",
+        description=(
+            "What to do when a phone menu answers. hangup disconnects; navigate "
+            "presses the digit that reaches a front desk, operator or reservations "
+            "agent and listens again. Only digits are ever sent."
+        ),
+    )
+    ivr_max_presses: int = Field(
+        default=3,
+        ge=1,
+        le=6,
+        description="Most digits pressed on one call before hanging up on a menu.",
+    )
     voicemail_action: Literal["hangup", "leave_message"] = Field(
         default="hangup",
         description="Disconnect or play a message after voicemail is detected.",

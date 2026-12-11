@@ -5,10 +5,13 @@ from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pipecat.audio.dtmf.types import KeypadEntry
+from pipecat.frames.frames import OutputDTMFUrgentFrame
 from pipecat.processors.aggregators.llm_context import LLMContext
 
 from api.enums import AnswerAction
 from api.schemas.answer_supervisor import AnswerMessage
+from api.services.pipecat.ivr_digit import choose_ivr_digit
 from api.services.pipecat.speech_playback import PlaybackOutcome, SpeechPlayback
 
 if TYPE_CHECKING:
@@ -99,6 +102,20 @@ async def _speak_screening(engine: "PipecatEngine", supervisor) -> bool:
         await asyncio.gather(playback, human, return_exceptions=True)
 
 
+async def _press_digit(engine: "PipecatEngine", digit: str) -> bool:
+    """Send one keypad tone down the call. Digits only; nothing else is ever sent."""
+    if engine._transport_output is None:
+        return False
+    try:
+        await engine._transport_output.queue_frame(
+            OutputDTMFUrgentFrame(button=KeypadEntry(digit))
+        )
+    except Exception as error:
+        logger.warning("Keypad press failed ({})", type(error).__name__)
+        return False
+    return True
+
+
 async def _play_opening(
     engine, supervisor, *, provisional: bool, context=None
 ) -> SpeechPlayback | None:
@@ -124,6 +141,7 @@ async def _play_opening(
 
 async def _handle_answer(engine: "PipecatEngine", supervisor) -> AnswerAction | None:
     rearms = 0
+    presses = 0
     opening = None
     speech = None
     screening = False
@@ -182,6 +200,24 @@ async def _handle_answer(engine: "PipecatEngine", supervisor) -> AnswerAction | 
                 if interrupted or (screening and opening is not None):
                     engine.expect_response()
                     await engine.active_agent.run_llm(engine.context)
+                return
+
+            if verdict.action == AnswerAction.PRESS_DIGIT:
+                digit = choose_ivr_digit(verdict.diagnostics.get("transcript", ""))
+                if digit is not None and presses < supervisor.config.ivr_max_presses:
+                    presses += 1
+                    # Only the digit is recorded, never the menu text.
+                    engine._gathered_context.setdefault("ivr_navigation", []).append(
+                        {"press": presses, "digit": digit}
+                    )
+                    if await _press_digit(engine, digit):
+                        # Wait for the next prompt or a person. A person's reply
+                        # releases the call; another menu presses again.
+                        supervisor.begin_screening_wait()
+                        continue
+                reason = "ivr_detected"
+                engine.set_call_disposition(reason)
+                await engine.end_call_with_reason(reason, abort_immediately=True)
                 return
 
             if verdict.action == AnswerAction.WAIT_FOR_SCREENING:

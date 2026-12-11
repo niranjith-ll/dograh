@@ -536,3 +536,47 @@ async def test_human_pickup_cancels_screening_recording_preparation():
     finally:
         playing.cancel()
         await asyncio.gather(playing, return_exceptions=True)
+
+
+IVR_MENU = "To speak to the front desk, please press 3. To cancel a reservation, press 2."
+
+
+@pytest.mark.asyncio
+async def test_menu_presses_the_front_desk_digit_then_listens_and_opens_for_the_person():
+    engine, supervisor, _ = make_call(
+        [
+            AnswerVerdict(AnswerAction.PRESS_DIGIT, "ivr", MachineSubtype.IVR, diagnostics={"transcript": IVR_MENU}),
+            AnswerVerdict(AnswerAction.RELEASE, "human_turn", MachineSubtype.CONVERSATION),
+        ],
+        ivr_action="navigate",
+    )
+    engine._transport_output = SimpleNamespace(queue_frame=AsyncMock())
+    await asyncio.wait_for(handle_answer(engine, supervisor), 1)
+    frame = engine._transport_output.queue_frame.await_args.args[0]
+    assert frame.button.value == "3"
+    supervisor.begin_screening_wait.assert_called_once()
+    supervisor.release.assert_called_once()
+    engine.end_call_with_reason.assert_not_awaited()
+    assert engine._gathered_context["ivr_navigation"] == [{"press": 1, "digit": "3"}]
+
+
+@pytest.mark.asyncio
+async def test_menu_with_no_front_desk_key_hangs_up_without_pressing():
+    engine, supervisor, _ = make_call(
+        [AnswerVerdict(AnswerAction.PRESS_DIGIT, "ivr", MachineSubtype.IVR, diagnostics={"transcript": "Press 1 for sales."})],
+        ivr_action="navigate",
+    )
+    engine._transport_output = SimpleNamespace(queue_frame=AsyncMock())
+    await asyncio.wait_for(handle_answer(engine, supervisor), 1)
+    engine._transport_output.queue_frame.assert_not_awaited()
+    engine.end_call_with_reason.assert_awaited_once_with("ivr_detected", abort_immediately=True)
+
+
+@pytest.mark.asyncio
+async def test_presses_are_capped_per_call():
+    verdict = AnswerVerdict(AnswerAction.PRESS_DIGIT, "ivr", MachineSubtype.IVR, diagnostics={"transcript": IVR_MENU})
+    engine, supervisor, _ = make_call([verdict, verdict, verdict], ivr_action="navigate", ivr_max_presses=2)
+    engine._transport_output = SimpleNamespace(queue_frame=AsyncMock())
+    await asyncio.wait_for(handle_answer(engine, supervisor), 1)
+    assert engine._transport_output.queue_frame.await_count == 2
+    engine.end_call_with_reason.assert_awaited_once_with("ivr_detected", abort_immediately=True)

@@ -457,7 +457,11 @@ class AnswerSupervisor(FrameProcessor):
             ),
             MachineSubtype.NO_MESSAGE: AnswerAction.DROP,
             MachineSubtype.SCREENER: AnswerAction.SCREEN_THEN_REARM,
-            MachineSubtype.IVR: AnswerAction.DROP,
+            MachineSubtype.IVR: (
+                AnswerAction.PRESS_DIGIT
+                if self.config.ivr_action == "navigate"
+                else AnswerAction.DROP
+            ),
             MachineSubtype.CONVERSATION: AnswerAction.RELEASE,
             MachineSubtype.UNKNOWN: AnswerAction.RELEASE,
         }

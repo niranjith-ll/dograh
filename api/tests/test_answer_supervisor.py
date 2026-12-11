@@ -994,3 +994,13 @@ async def test_receptionist_unavailability_is_released_as_conversation(
             classifier.assert_not_awaited()
         else:
             classifier.assert_awaited_once_with(text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ivr_action", "action"), [("hangup", "drop"), ("navigate", "press_digit")])
+async def test_menu_action_follows_the_ivr_setting(ivr_action, action):
+    async with call(ivr_action=ivr_action) as c:
+        await c.say("Press zero.", duration=0.07)
+        result = await verdict(c)
+        assert result.subtype == MachineSubtype.IVR
+        assert result.action == action
