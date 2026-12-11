@@ -851,7 +851,6 @@ async def test_short_unrecognised_turn_is_still_called_human_without_the_classif
     [
         ("hangup", "For the front desk, press 0.", "drop", None),
         ("navigate", "For the front desk, press 0.", "press_digit", "0"),
-        ("navigate", "Press 1 for sales, press 2 for billing.", "drop", None),
     ],
 )
 async def test_menu_action_follows_the_ivr_setting_and_the_menu(ivr_action, text, action, digit):
@@ -861,3 +860,22 @@ async def test_menu_action_follows_the_ivr_setting_and_the_menu(ivr_action, text
         assert result.subtype == MachineSubtype.IVR
         assert result.action == action
         assert result.digit == digit
+
+
+@pytest.mark.asyncio
+async def test_menu_without_a_key_waits_for_more_menu_before_hanging_up():
+    async with call(ivr_action="navigate", ivr_menu_wait_ms=1000) as c:
+        await c.say("Press 1 for sales, press 2 for billing.", duration=0.07)
+        await asyncio.sleep(0.2)
+        assert c.supervisor._verdict is None  # still listening for the rest of the menu
+        await c.say("For the front desk, press 0.", duration=0.07)
+        result = await verdict(c)
+        assert (result.action, result.digit) == ("press_digit", "0")
+
+
+@pytest.mark.asyncio
+async def test_menu_without_any_key_hangs_up_after_the_wait():
+    async with call(ivr_action="navigate", ivr_menu_wait_ms=1000) as c:
+        await c.say("Press 1 for sales, press 2 for billing.", duration=0.07)
+        result = await asyncio.wait_for(c.supervisor.wait_for_verdict(), 4)
+        assert result.action == "drop"

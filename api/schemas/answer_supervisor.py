@@ -85,6 +85,15 @@ class AnswerSupervisorConfig(BaseModel):
             "agent and listens again. Only digits are ever sent."
         ),
     )
+    ivr_menu_wait_ms: int = Field(
+        default=6000,
+        ge=1000,
+        le=15000,
+        description=(
+            "With navigate, how long to wait for more of a menu when no key to a "
+            "person has been spoken yet, before hanging up."
+        ),
+    )
     ivr_max_presses: int = Field(
         default=3,
         ge=1,

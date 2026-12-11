@@ -298,7 +298,24 @@ class AnswerSupervisor(FrameProcessor):
                 verdict = AnswerVerdict(
                     AnswerAction.PRESS_DIGIT, "ivr", subtype, digit=digit
                 )
+            elif len(self._turn_texts) < 4:
+                # A long menu can arrive in several turns, so the key may not have
+                # been spoken yet. Keep the evidence and hang up only if no more
+                # menu follows; new speech advances the epoch and cancels this.
+                self._spawn(self._menu_grace(epoch, signals))
+                return
         self._publish(verdict, strategy=strategy, **signals)
+
+    async def _menu_grace(self, epoch, signals):
+        await asyncio.sleep(self.config.ivr_menu_wait_ms / 1000)
+        if epoch != self._epoch or self._closed or self._committed:
+            return
+        self._publish(
+            AnswerVerdict(AnswerAction.DROP, "ivr", MachineSubtype.IVR),
+            strategy="ivr_no_key",
+            ivr_menu_wait_ms=self.config.ivr_menu_wait_ms,
+            **signals,
+        )
 
     def _publish(self, verdict: AnswerVerdict, *, strategy: str, **signals):
         if self._closed or self._released or self._committed:
