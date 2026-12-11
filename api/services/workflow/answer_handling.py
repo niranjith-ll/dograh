@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 from pipecat.audio.dtmf.types import KeypadEntry
-from pipecat.frames.frames import OutputDTMFUrgentFrame, TTSSpeakFrame
+from pipecat.frames.frames import (
+    OutputDTMFUrgentFrame,
+    OutputTransportMessageUrgentFrame,
+    TTSSpeakFrame,
+)
 
 from api.enums import AnswerAction
 from api.schemas.answer_supervisor import AnswerMessage
@@ -70,17 +74,36 @@ async def _speak(engine: "PipecatEngine", message: AnswerMessage) -> bool:
         engine._queued_speech_mute_state = "idle"
 
 
+def _twilio_stream_sid(output) -> str | None:
+    serializer = getattr(getattr(output, "_params", None), "serializer", None)
+    return getattr(serializer, "_stream_sid", None)
+
+
 async def _press_digit(engine: "PipecatEngine", digit: str) -> bool:
-    """Send one keypad tone down the call. Digits only; nothing else is ever sent."""
-    if engine._transport_output is None:
+    """Send one key down the call. Digits only; nothing else is ever sent.
+
+    Twilio ignores keypad tones sent as audio (in-band), so on a Twilio stream the
+    key goes as Twilio's own dtmf message, which Twilio plays into the call and
+    orders with the audio. Other transports get the bundled tone.
+    """
+    output = engine._transport_output
+    if output is None:
         return False
     try:
-        await loudened_tone(
-            digit, getattr(engine._transport_output, "_sample_rate", None) or 8000
-        )
-        await engine._transport_output.queue_frame(
-            OutputDTMFUrgentFrame(button=KeypadEntry(digit))
-        )
+        stream_sid = _twilio_stream_sid(output)
+        if stream_sid:
+            await output.queue_frame(
+                OutputTransportMessageUrgentFrame(
+                    message={
+                        "event": "dtmf",
+                        "streamSid": stream_sid,
+                        "dtmf": {"digits": digit},
+                    }
+                )
+            )
+            return True
+        await loudened_tone(digit, getattr(output, "_sample_rate", None) or 8000)
+        await output.queue_frame(OutputDTMFUrgentFrame(button=KeypadEntry(digit)))
     except Exception as error:
         logger.warning("Keypad press failed ({})", type(error).__name__)
         return False

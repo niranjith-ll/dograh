@@ -340,3 +340,18 @@ async def test_the_same_key_twice_means_the_menu_is_not_reacting_so_it_hangs_up(
     engine, _ = await run_menu([press("3"), press("3")], ivr_action="navigate")
     assert engine._transport_output.queue_frame.await_count == 1
     assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"
+
+
+@pytest.mark.asyncio
+async def test_on_a_twilio_stream_the_key_goes_as_twilios_own_dtmf_message():
+    engine, supervisor, idle = make_call(
+        [press("3"), AnswerVerdict(AnswerAction.RELEASE, "human_turn", MachineSubtype.CONVERSATION)],
+        ivr_action="navigate",
+    )
+    serializer = SimpleNamespace(_stream_sid="MZ123")
+    engine._transport_output = SimpleNamespace(
+        queue_frame=AsyncMock(), _params=SimpleNamespace(serializer=serializer)
+    )
+    await asyncio.wait_for(handle_answer(engine, supervisor, update_idle_timeout=idle), 1)
+    frame = engine._transport_output.queue_frame.await_args.args[0]
+    assert frame.message == {"event": "dtmf", "streamSid": "MZ123", "dtmf": {"digits": "3"}}
