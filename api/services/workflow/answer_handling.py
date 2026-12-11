@@ -11,6 +11,7 @@ from pipecat.frames.frames import OutputDTMFUrgentFrame, TTSSpeakFrame
 from api.enums import AnswerAction
 from api.schemas.answer_supervisor import AnswerMessage
 from api.services.pipecat.audio_playback import play_audio
+from api.services.pipecat.ivr_digit import loudened_tone
 
 if TYPE_CHECKING:
     from api.services.workflow.pipecat_engine import PipecatEngine
@@ -74,6 +75,9 @@ async def _press_digit(engine: "PipecatEngine", digit: str) -> bool:
     if engine._transport_output is None:
         return False
     try:
+        await loudened_tone(
+            digit, getattr(engine._transport_output, "_sample_rate", None) or 8000
+        )
         await engine._transport_output.queue_frame(
             OutputDTMFUrgentFrame(button=KeypadEntry(digit))
         )
@@ -86,6 +90,7 @@ async def _press_digit(engine: "PipecatEngine", digit: str) -> bool:
 async def _handle_answer(engine: "PipecatEngine", supervisor, update_idle_timeout):
     rearms = 0
     presses = 0
+    last_digit = None
     # Also guarded in UserIdleHandler, covering an already-dispatched idle event.
     await update_idle_timeout(0)
     while not engine.is_call_disposed():
@@ -126,7 +131,15 @@ async def _handle_answer(engine: "PipecatEngine", supervisor, update_idle_timeou
             await update_idle_timeout(None)
             return
         if verdict.action == AnswerAction.PRESS_DIGIT:
-            if verdict.digit is not None and presses < supervisor.config.ivr_max_presses:
+            # The same key again means the menu did not react to it: stop rather
+            # than talk into a menu.
+            repeated = verdict.digit is not None and verdict.digit == last_digit
+            if (
+                verdict.digit is not None
+                and not repeated
+                and presses < supervisor.config.ivr_max_presses
+            ):
+                last_digit = verdict.digit
                 presses += 1
                 # Only the digit is recorded, never the menu text.
                 engine._gathered_context.setdefault("ivr_navigation", []).append(

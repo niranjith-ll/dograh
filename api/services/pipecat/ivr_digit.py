@@ -65,3 +65,31 @@ def choose_ivr_digit(transcript: str) -> str | None:
     if _ZERO_ASSIST.search(text):
         return "0"
     return None
+
+
+_LOUDENED: set = set()
+_TARGET_PEAK = 20000
+
+
+async def loudened_tone(digit: str, sample_rate: int) -> None:
+    """Raise the bundled keypad tone to a level a phone menu's detector hears.
+
+    The stock tone peaks near 12% of full scale, which is marginal after the
+    carrier's codec. The cache is shared by pipecat's keypad output, so this runs
+    once per digit and sample rate.
+    """
+    import numpy as np
+    from pipecat.audio.dtmf import utils
+    from pipecat.audio.dtmf.types import KeypadEntry
+
+    button = KeypadEntry(digit)
+    key = (button, sample_rate)
+    audio = await utils.load_dtmf_audio(button, sample_rate=sample_rate)
+    if key in _LOUDENED:
+        return
+    samples = np.frombuffer(audio, dtype=np.int16).astype(np.float64)
+    peak = float(np.abs(samples).max()) if samples.size else 0.0
+    if peak > 0:
+        louder = np.clip(samples * (_TARGET_PEAK / peak), -32768, 32767)
+        getattr(utils, "__DTMF_AUDIO__")[key] = louder.astype(np.int16).tobytes()
+    _LOUDENED.add(key)

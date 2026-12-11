@@ -36,3 +36,20 @@ def test_presses_the_key_that_reaches_a_person(menu, digit):
 )
 def test_presses_nothing_when_no_person_is_offered(menu):
     assert choose_ivr_digit(menu) is None
+
+
+@pytest.mark.asyncio
+async def test_tone_is_loudened_once_to_a_usable_level():
+    import numpy as np
+    from pipecat.audio.dtmf import utils
+    from pipecat.audio.dtmf.types import KeypadEntry
+
+    from api.services.pipecat.ivr_digit import loudened_tone
+
+    await loudened_tone("3", 8000)
+    audio = await utils.load_dtmf_audio(KeypadEntry("3"), sample_rate=8000)
+    peak = int(np.abs(np.frombuffer(audio, dtype=np.int16)).max())
+    assert 19000 <= peak <= 21000
+    await loudened_tone("3", 8000)
+    again = await utils.load_dtmf_audio(KeypadEntry("3"), sample_rate=8000)
+    assert again == audio

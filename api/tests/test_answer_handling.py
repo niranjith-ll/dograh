@@ -322,7 +322,7 @@ async def test_menu_presses_the_digit_then_listens_and_opens_for_the_person():
 
 @pytest.mark.asyncio
 async def test_presses_are_capped_per_call_then_hangs_up_as_a_menu():
-    engine, _ = await run_menu([press("3")] * 3, ivr_action="navigate", ivr_max_presses=2)
+    engine, _ = await run_menu([press("3"), press("0"), press("1")], ivr_action="navigate", ivr_max_presses=2)
     assert engine._transport_output.queue_frame.await_count == 2
     assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"
 
@@ -332,4 +332,11 @@ async def test_a_failed_press_hangs_up_as_a_menu():
     engine, supervisor, idle = make_call([press("3")], ivr_action="navigate")
     engine._transport_output = SimpleNamespace(queue_frame=AsyncMock(side_effect=RuntimeError("closed")))
     await asyncio.wait_for(handle_answer(engine, supervisor, update_idle_timeout=idle), 1)
+    assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"
+
+
+@pytest.mark.asyncio
+async def test_the_same_key_twice_means_the_menu_is_not_reacting_so_it_hangs_up():
+    engine, _ = await run_menu([press("3"), press("3")], ivr_action="navigate")
+    assert engine._transport_output.queue_frame.await_count == 1
     assert engine.end_call_with_reason.call_args.args[0] == "ivr_detected"
